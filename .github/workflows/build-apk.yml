@@ -42,8 +42,11 @@ jobs:
 
           buildozer init
           python3 - << 'PYEOF'
+          import re
+
           p = "buildozer.spec"
           txt = open(p, encoding="utf-8").read()
+
           txt = txt.replace("title = My Application", "title = Cookie Checker")
           txt = txt.replace("package.name = myapp", "package.name = cookiechecker")
           txt = txt.replace("package.domain = org.test", "package.domain = org.gawhara")
@@ -66,8 +69,20 @@ jobs:
           txt = txt.replace("# android.api = 33", "android.api = 34")
           txt = txt.replace("# android.minapi = 21", "android.minapi = 21")
           txt = txt.replace("# android.ndk = 25b", "android.ndk = 25c")
-          if "android.build_tools_version" not in txt:
-              txt = txt.replace("[app]", "[app]\nandroid.build_tools_version = 34.0.0")
+
+          # تحديث android.build_tools_version بدون تكرار داخل أي قسم
+          if re.search(r"^\s*#?\s*android\.build_tools_version\s*=", txt, flags=re.M):
+              txt = re.sub(
+                  r"^\s*#?\s*android\.build_tools_version\s*=.*$",
+                  "android.build_tools_version = 34.0.0",
+                  txt,
+                  flags=re.M,
+              )
+          elif "[buildozer]" in txt:
+              txt = txt.replace("[buildozer]", "[buildozer]\nandroid.build_tools_version = 34.0.0", 1)
+          else:
+              txt += "\n[buildozer]\nandroid.build_tools_version = 34.0.0\n"
+
           open(p, "w", encoding="utf-8").write(txt)
           PYEOF
 
