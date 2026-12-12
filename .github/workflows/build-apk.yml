@@ -47,41 +47,28 @@ jobs:
           p = "buildozer.spec"
           txt = open(p, encoding="utf-8").read()
 
-          txt = txt.replace("title = My Application", "title = Cookie Checker")
-          txt = txt.replace("package.name = myapp", "package.name = cookiechecker")
-          txt = txt.replace("package.domain = org.test", "package.domain = org.gawhara")
-          txt = txt.replace(
-              "source.include_exts = py,png,jpg,kv,atlas",
-              "source.include_exts = py,png,jpg,kv,atlas,json,txt",
-          )
-          txt = txt.replace(
-              "# source.include_dirs = tests",
-              "source.include_dirs = Tool",
-          )
-          txt = txt.replace(
-              "requirements = python3,kivy",
-              "requirements = python3,kivy,requests,urllib3,certifi,charset-normalizer,idna",
-          )
-          txt = txt.replace(
-              "#android.permissions = INTERNET",
-              "android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE",
-          )
-          txt = txt.replace("# android.api = 33", "android.api = 34")
-          txt = txt.replace("# android.minapi = 21", "android.minapi = 21")
-          txt = txt.replace("# android.ndk = 25b", "android.ndk = 25c")
+          def set_opt(key, val, section=None):
+              global txt
+              pattern = rf"^\s*#?\s*{re.escape(key)}\s*=.*$"
+              line = f"{key} = {val}"
+              if re.search(pattern, txt, flags=re.M):
+                  txt = re.sub(pattern, line, txt, flags=re.M, count=1)
+              elif section and f"[{section}]" in txt:
+                  txt = txt.replace(f"[{section}]", f"[{section}]\n{line}", 1)
+              else:
+                  txt += f"\n{line}\n"
 
-          # تحديث android.build_tools_version بدون تكرار داخل أي قسم
-          if re.search(r"^\s*#?\s*android\.build_tools_version\s*=", txt, flags=re.M):
-              txt = re.sub(
-                  r"^\s*#?\s*android\.build_tools_version\s*=.*$",
-                  "android.build_tools_version = 34.0.0",
-                  txt,
-                  flags=re.M,
-              )
-          elif "[buildozer]" in txt:
-              txt = txt.replace("[buildozer]", "[buildozer]\nandroid.build_tools_version = 34.0.0", 1)
-          else:
-              txt += "\n[buildozer]\nandroid.build_tools_version = 34.0.0\n"
+          set_opt("title", "Cookie Checker", "app")
+          set_opt("package.name", "cookiechecker", "app")
+          set_opt("package.domain", "org.gawhara", "app")
+          set_opt("source.include_exts", "py,png,jpg,kv,atlas,json,txt", "app")
+          set_opt("source.include_dirs", "Tool", "app")
+          set_opt("requirements", "python3,kivy,requests,urllib3,certifi,charset-normalizer,idna", "app")
+          set_opt("android.permissions", "INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE", "app")
+          set_opt("android.api", "34", "app")
+          set_opt("android.minapi", "21", "app")
+          set_opt("android.ndk", "27.3.13750724", "app")
+          set_opt("android.build_tools_version", "34.0.0", "app")
 
           open(p, "w", encoding="utf-8").write(txt)
           PYEOF
