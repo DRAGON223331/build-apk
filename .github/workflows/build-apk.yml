@@ -35,11 +35,28 @@ jobs:
         run: |
           SDK_DIR="/home/runner/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_DIR"
-          if [ ! -d "$SDK_DIR/cmdline-tools" ] && [ -d "/usr/local/lib/android/sdk/cmdline-tools" ]; then
+
+          if [ -d "/usr/local/lib/android/sdk" ]; then
             cp -rn /usr/local/lib/android/sdk/* "$SDK_DIR/" 2>/dev/null || true
           fi
-          yes | sdkmanager --sdk_root="$SDK_DIR" --licenses || true
-          yes | sdkmanager --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+          SDKMANAGER_BIN="$(find "$SDK_DIR" /usr/local/lib/android/sdk -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+
+          if [ -z "$SDKMANAGER_BIN" ]; then
+            mkdir -p "$SDK_DIR/cmdline-tools/latest"
+            curl -fsSL -o /tmp/cmdlinetools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q /tmp/cmdlinetools.zip -d /tmp/cmdlinetools_extracted
+            if [ -d "/tmp/cmdlinetools_extracted/cmdline-tools" ]; then
+              mv /tmp/cmdlinetools_extracted/cmdline-tools/* "$SDK_DIR/cmdline-tools/latest/"
+            else
+              mv /tmp/cmdlinetools_extracted/* "$SDK_DIR/cmdline-tools/latest/"
+            fi
+            SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          chmod +x "$SDKMANAGER_BIN"
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses || true
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Prepare main.py and buildozer.spec
         run: |
