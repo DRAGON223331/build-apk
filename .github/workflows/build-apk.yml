@@ -31,6 +31,16 @@ jobs:
         run: |
           pip install --upgrade pip wheel setuptools cython buildozer
 
+      - name: Pre-install Android SDK packages (API 34 & Build-Tools 34.0.0)
+        run: |
+          SDK_DIR="/home/runner/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR"
+          if [ ! -d "$SDK_DIR/cmdline-tools" ] && [ -d "/usr/local/lib/android/sdk/cmdline-tools" ]; then
+            cp -rn /usr/local/lib/android/sdk/* "$SDK_DIR/" 2>/dev/null || true
+          fi
+          yes | sdkmanager --sdk_root="$SDK_DIR" --licenses || true
+          yes | sdkmanager --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
       - name: Prepare main.py and buildozer.spec
         run: |
           if [ -f "Build APK/main.py" ]; then
@@ -67,7 +77,7 @@ jobs:
           set_opt("android.permissions", "INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE", "app")
           set_opt("android.api", "34", "app")
           set_opt("android.minapi", "21", "app")
-          set_opt("android.ndk", "28c", "app")
+          set_opt("android.ndk", "27.3.13750724", "app")
 
           open(p, "w", encoding="utf-8").write(txt)
           PYEOF
