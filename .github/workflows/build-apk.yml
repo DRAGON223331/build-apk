@@ -67,8 +67,7 @@ jobs:
           set_opt("android.permissions", "INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE", "app")
           set_opt("android.api", "34", "app")
           set_opt("android.minapi", "21", "app")
-          set_opt("android.ndk", "27.3.13750724", "app")
-          set_opt("android.build_tools_version", "34.0.0", "app")
+          set_opt("android.ndk", "28c", "app")
 
           open(p, "w", encoding="utf-8").write(txt)
           PYEOF
