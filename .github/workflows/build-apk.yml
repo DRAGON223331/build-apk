@@ -63,12 +63,17 @@ jobs:
               "#android.permissions = INTERNET",
               "android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE",
           )
+          txt = txt.replace("# android.api = 33", "android.api = 34")
+          txt = txt.replace("# android.minapi = 21", "android.minapi = 21")
+          txt = txt.replace("# android.ndk = 25b", "android.ndk = 25c")
+          if "android.build_tools_version" not in txt:
+              txt = txt.replace("[app]", "[app]\nandroid.build_tools_version = 34.0.0")
           open(p, "w", encoding="utf-8").write(txt)
           PYEOF
 
       - name: Build APK with Buildozer
         run: |
-          buildozer android debug
+          yes | buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
