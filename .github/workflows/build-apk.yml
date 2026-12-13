@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -19,19 +20,29 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system dependencies for Buildozer
+      # Force Java 17 instead of the runner's default Java 25
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
+            git zip unzip curl \
+            autoconf libtool pkg-config \
             zlib1g-dev libncurses5-dev libncursesw6 libtinfo6 \
-            cmake libffi-dev libssl-dev python3-setuptools
+            cmake libffi-dev libssl-dev \
+            python3-setuptools
 
       - name: Install Buildozer and Cython
         run: |
-          pip install --upgrade pip wheel setuptools cython buildozer
+          python -m pip install --upgrade pip
+          pip install --upgrade wheel setuptools cython buildozer
 
-      - name: Pre-install Android SDK packages (API 34 & Build-Tools 34.0.0)
+      - name: Prepare Android SDK
         run: |
           SDK_DIR="/home/runner/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_DIR"
@@ -40,71 +51,124 @@ jobs:
             cp -rn /usr/local/lib/android/sdk/* "$SDK_DIR/" 2>/dev/null || true
           fi
 
-          SDKMANAGER_BIN="$(find "$SDK_DIR" /usr/local/lib/android/sdk -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          SDKMANAGER_BIN="$(find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
 
           if [ -z "$SDKMANAGER_BIN" ]; then
             mkdir -p "$SDK_DIR/cmdline-tools/latest"
-            curl -fsSL -o /tmp/cmdlinetools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            mkdir -p /tmp/cmdlinetools_extracted
+
+            curl -fsSL \
+              -o /tmp/cmdlinetools.zip \
+              "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+
             unzip -q /tmp/cmdlinetools.zip -d /tmp/cmdlinetools_extracted
+
             if [ -d "/tmp/cmdlinetools_extracted/cmdline-tools" ]; then
               mv /tmp/cmdlinetools_extracted/cmdline-tools/* "$SDK_DIR/cmdline-tools/latest/"
             else
               mv /tmp/cmdlinetools_extracted/* "$SDK_DIR/cmdline-tools/latest/"
             fi
+
             SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
 
           chmod +x "$SDKMANAGER_BIN"
-          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses || true
-          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Prepare main.py and buildozer.spec
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses || true
+
+          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      - name: Prepare application
         run: |
           if [ -f "Build APK/main.py" ]; then
             cp -f "Build APK/main.py" main.py
           fi
+
           if [ -f "Tool/checker.py" ]; then
             cp -f "Tool/checker.py" checker.py
           fi
 
-          buildozer init
+          if [ ! -f "buildozer.spec" ]; then
+            buildozer init
+          fi
+
           python3 - << 'PYEOF'
           import re
 
           p = "buildozer.spec"
-          txt = open(p, encoding="utf-8").read()
 
-          def set_opt(key, val, section=None):
+          with open(p, encoding="utf-8") as f:
+              txt = f.read()
+
+          def set_opt(key, val):
               global txt
+
               pattern = rf"^\s*#?\s*{re.escape(key)}\s*=.*$"
-              line = f"{key} = {val}"
+              replacement = f"{key} = {val}"
+
               if re.search(pattern, txt, flags=re.M):
-                  txt = re.sub(pattern, line, txt, flags=re.M, count=1)
-              elif section and f"[{section}]" in txt:
-                  txt = txt.replace(f"[{section}]", f"[{section}]\n{line}", 1)
+                  txt = re.sub(
+                      pattern,
+                      replacement,
+                      txt,
+                      count=1,
+                      flags=re.M
+                  )
               else:
-                  txt += f"\n{line}\n"
+                  txt += f"\n{replacement}\n"
 
-          set_opt("title", "Cookie Checker", "app")
-          set_opt("package.name", "cookiechecker", "app")
-          set_opt("package.domain", "org.gawhara", "app")
-          set_opt("source.include_exts", "py,png,jpg,kv,atlas,json,txt", "app")
-          set_opt("source.include_dirs", "Tool", "app")
-          set_opt("requirements", "python3,kivy,requests,urllib3,certifi,charset-normalizer,idna", "app")
-          set_opt("android.permissions", "INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE", "app")
-          set_opt("android.api", "34", "app")
-          set_opt("android.minapi", "21", "app")
-          set_opt("android.ndk", "27.3.13750724", "app")
+          set_opt("title", "Cookie Checker")
+          set_opt("package.name", "cookiechecker")
+          set_opt("package.domain", "org.gawhara")
 
-          open(p, "w", encoding="utf-8").write(txt)
+          set_opt(
+              "source.include_exts",
+              "py,png,jpg,kv,atlas,json,txt"
+          )
+
+          set_opt("source.include_dirs", "Tool")
+
+          set_opt(
+              "requirements",
+              "python3,kivy,requests,urllib3,certifi,charset-normalizer,idna"
+          )
+
+          set_opt(
+              "android.permissions",
+              "INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE"
+          )
+
+          set_opt("android.api", "34")
+          set_opt("android.minapi", "21")
+
+          # IMPORTANT: Correct Android NDK release tag
+          set_opt("android.ndk", "28c")
+
+          set_opt("android.accept_sdk_license", "True")
+
+          with open(p, "w", encoding="utf-8") as f:
+              f.write(txt)
+
+          print("buildozer.spec configured successfully")
           PYEOF
 
-      - name: Build APK with Buildozer
+      - name: Verify build environment
         run: |
-          yes | buildozer android debug
+          java -version
+          javac -version
+          python --version
+          buildozer --version
+
+      - name: Build Android APK
+        run: |
+          buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: cookie-checker-apk
           path: bin/*.apk
+          if-no-files-found: error
