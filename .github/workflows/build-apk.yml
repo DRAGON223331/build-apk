@@ -12,102 +12,174 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download project
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Python
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      # Force Java 17 instead of the runner's default Java 25
+      # 3. Java 17
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
+      # 4. System dependencies
       - name: Install system dependencies
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
-            git zip unzip curl \
-            autoconf libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw6 libtinfo6 \
-            cmake libffi-dev libssl-dev \
+            git \
+            zip \
+            unzip \
+            curl \
+            autoconf \
+            libtool \
+            pkg-config \
+            zlib1g-dev \
+            libncurses5-dev \
+            libncursesw6 \
+            libtinfo6 \
+            cmake \
+            libffi-dev \
+            libssl-dev \
             python3-setuptools
 
+      # 5. Install Buildozer
       - name: Install Buildozer and Cython
         run: |
           python -m pip install --upgrade pip
-          pip install --upgrade wheel setuptools cython buildozer
+          pip install --upgrade \
+            wheel \
+            setuptools \
+            cython \
+            buildozer
 
+      # 6. Install Android SDK
       - name: Prepare Android SDK
+        shell: bash
         run: |
+          set -e
+
           SDK_DIR="/home/runner/.buildozer/android/platform/android-sdk"
+
           mkdir -p "$SDK_DIR"
 
+          # Reuse available SDK if present
           if [ -d "/usr/local/lib/android/sdk" ]; then
-            cp -rn /usr/local/lib/android/sdk/* "$SDK_DIR/" 2>/dev/null || true
+            cp -rn /usr/local/lib/android/sdk/. "$SDK_DIR/" 2>/dev/null || true
           fi
 
-          SDKMANAGER_BIN="$(find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          # Check modern sdkmanager location
+          SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
 
-          if [ -z "$SDKMANAGER_BIN" ]; then
-            mkdir -p "$SDK_DIR/cmdline-tools/latest"
+          # Download command-line tools if missing
+          if [ ! -x "$SDKMANAGER_BIN" ]; then
+
+            echo "Downloading Android Command Line Tools..."
+
+            rm -rf /tmp/cmdlinetools_extracted
+
             mkdir -p /tmp/cmdlinetools_extracted
+            mkdir -p "$SDK_DIR/cmdline-tools/latest"
 
             curl -fsSL \
               -o /tmp/cmdlinetools.zip \
               "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
 
-            unzip -q /tmp/cmdlinetools.zip -d /tmp/cmdlinetools_extracted
+            unzip -q \
+              /tmp/cmdlinetools.zip \
+              -d /tmp/cmdlinetools_extracted
 
-            if [ -d "/tmp/cmdlinetools_extracted/cmdline-tools" ]; then
-              mv /tmp/cmdlinetools_extracted/cmdline-tools/* "$SDK_DIR/cmdline-tools/latest/"
-            else
-              mv /tmp/cmdlinetools_extracted/* "$SDK_DIR/cmdline-tools/latest/"
-            fi
+            cp -a \
+              /tmp/cmdlinetools_extracted/cmdline-tools/. \
+              "$SDK_DIR/cmdline-tools/latest/"
 
-            SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
 
           chmod +x "$SDKMANAGER_BIN"
 
-          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses || true
+          # Configure Android environment
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" \
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+          # Accept Android licenses
+          yes | "$SDKMANAGER_BIN" \
+            --sdk_root="$SDK_DIR" \
+            --licenses || true
+
+          # Install required SDK packages
+          "$SDKMANAGER_BIN" \
+            --sdk_root="$SDK_DIR" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
+          # FIX: Create legacy sdkmanager path required by Buildozer
+          mkdir -p "$SDK_DIR/tools/bin"
+
+          cat > "$SDK_DIR/tools/bin/sdkmanager" <<EOF
+          #!/usr/bin/env bash
+          exec "$SDKMANAGER_BIN" "\$@"
+          EOF
+
+          chmod +x "$SDK_DIR/tools/bin/sdkmanager"
+
+          # Verify legacy compatibility
+          "$SDK_DIR/tools/bin/sdkmanager" --version
+
+          echo "Android SDK configured successfully"
+
+      # 7. Prepare application files
       - name: Prepare application
+        shell: bash
         run: |
+          set -e
+
+          # Copy main application
           if [ -f "Build APK/main.py" ]; then
             cp -f "Build APK/main.py" main.py
           fi
 
+          # Copy checker module
           if [ -f "Tool/checker.py" ]; then
             cp -f "Tool/checker.py" checker.py
           fi
 
+          # Ensure main.py exists
+          if [ ! -f "main.py" ]; then
+            echo "ERROR: main.py was not found!"
+            exit 1
+          fi
+
+          # Initialize Buildozer if necessary
           if [ ! -f "buildozer.spec" ]; then
             buildozer init
           fi
 
-          python3 - << 'PYEOF'
+          # Configure Buildozer
+          python3 - <<'PYEOF'
           import re
 
-          p = "buildozer.spec"
+          path = "buildozer.spec"
 
-          with open(p, encoding="utf-8") as f:
+          with open(path, "r", encoding="utf-8") as f:
               txt = f.read()
 
-          def set_opt(key, val):
+          def set_opt(key, value):
               global txt
 
               pattern = rf"^\s*#?\s*{re.escape(key)}\s*=.*$"
-              replacement = f"{key} = {val}"
+              replacement = f"{key} = {value}"
 
               if re.search(pattern, txt, flags=re.M):
                   txt = re.sub(
@@ -120,55 +192,78 @@ jobs:
               else:
                   txt += f"\n{replacement}\n"
 
+          # Application information
           set_opt("title", "Cookie Checker")
           set_opt("package.name", "cookiechecker")
           set_opt("package.domain", "org.gawhara")
 
+          # Included files
           set_opt(
               "source.include_exts",
-              "py,png,jpg,kv,atlas,json,txt"
+              "py,png,jpg,jpeg,kv,atlas,json,txt"
           )
 
           set_opt("source.include_dirs", "Tool")
 
+          # Python dependencies
           set_opt(
               "requirements",
               "python3,kivy,requests,urllib3,certifi,charset-normalizer,idna"
           )
 
+          # Android permissions
           set_opt(
               "android.permissions",
               "INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE"
           )
 
+          # Android SDK configuration
           set_opt("android.api", "34")
           set_opt("android.minapi", "21")
 
-          # IMPORTANT: Correct Android NDK release tag
+          # Recommended NDK release
           set_opt("android.ndk", "28c")
 
+          # Automatically accept SDK licenses
           set_opt("android.accept_sdk_license", "True")
 
-          with open(p, "w", encoding="utf-8") as f:
+          with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
 
-          print("buildozer.spec configured successfully")
+          print("Buildozer configuration completed successfully!")
           PYEOF
 
+      # 8. Verify environment
       - name: Verify build environment
         run: |
-          java -version
-          javac -version
+          echo "Python:"
           python --version
+
+          echo "Java:"
+          java -version
+
+          echo "Java Compiler:"
+          javac -version
+
+          echo "Buildozer:"
           buildozer --version
 
+          echo "Android SDK:"
+          echo "$ANDROID_HOME"
+
+          echo "SDK Manager:"
+          "$ANDROID_HOME/tools/bin/sdkmanager" --version
+
+      # 9. Build APK
       - name: Build Android APK
         run: |
           buildozer android debug
 
+      # 10. Upload APK
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: cookie-checker-apk
           path: bin/*.apk
           if-no-files-found: error
+          retention-days: 7
